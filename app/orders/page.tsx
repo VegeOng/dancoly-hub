@@ -51,6 +51,11 @@ export default function Orders() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingNo, setEditingNo] = useState<number | null>(null)
 
+  // customer autocomplete
+  type CustHit = { bill_to_name: string; bill_to_address: string; bill_to_tel: string; bill_to_fax: string }
+  const [custHits, setCustHits] = useState<CustHit[]>([])
+  const [showCustDrop, setShowCustDrop] = useState(false)
+
   const [form, setForm] = useState(blankForm())
   const [items, setItems] = useState<FormItem[]>([blankItem()])
 
@@ -84,11 +89,34 @@ export default function Orders() {
   const addItem = () => setItems(prev => [...prev, blankItem()])
   const removeItem = (i: number) => setItems(prev => prev.filter((_, idx) => idx !== i))
 
+  async function searchCust(q: string) {
+    if (!q.trim()) { setCustHits([]); setShowCustDrop(false); return }
+    const { data } = await supabase
+      .from('invoices')
+      .select('bill_to_name, bill_to_address, bill_to_tel, bill_to_fax')
+      .ilike('bill_to_name', `%${q.trim()}%`)
+      .order('invoice_no', { ascending: false })
+      .limit(20)
+    const seen = new Set<string>()
+    const unique = (data || []).filter(r => {
+      if (seen.has(r.bill_to_name)) return false
+      seen.add(r.bill_to_name); return true
+    }).slice(0, 6) as CustHit[]
+    setCustHits(unique)
+    setShowCustDrop(unique.length > 0)
+  }
+
+  function pickCust(c: CustHit) {
+    setForm(f => ({ ...f, bill_to_name: c.bill_to_name, bill_to_address: c.bill_to_address || '', bill_to_tel: c.bill_to_tel || '', bill_to_fax: c.bill_to_fax || '' }))
+    setCustHits([]); setShowCustDrop(false)
+  }
+
   function resetForm() {
     setForm(blankForm())
     setItems([blankItem()])
     setEditingId(null)
     setEditingNo(null)
+    setCustHits([]); setShowCustDrop(false)
   }
 
   async function saveInvoice() {
@@ -249,7 +277,27 @@ export default function Orders() {
           <div className="grid md:grid-cols-2 gap-5">
             <div>
               <h3 className="font-semibold text-amber-800 mb-2 text-sm uppercase tracking-wide">Bill To</h3>
-              <input className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full mb-2" placeholder="Customer name *" value={form.bill_to_name} onChange={e => setForm({ ...form, bill_to_name: e.target.value })} />
+              <div className="relative mb-2">
+                <input
+                  className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full"
+                  placeholder="Customer name *"
+                  value={form.bill_to_name}
+                  onChange={e => { setForm({ ...form, bill_to_name: e.target.value }); searchCust(e.target.value) }}
+                  onFocus={() => custHits.length > 0 && setShowCustDrop(true)}
+                  onBlur={() => setTimeout(() => setShowCustDrop(false), 150)}
+                />
+                {showCustDrop && (
+                  <div className="absolute z-20 top-full left-0 right-0 bg-white border border-gray-200 rounded-lg shadow-lg mt-0.5 overflow-hidden">
+                    {custHits.map((c, i) => (
+                      <button key={i} type="button" onMouseDown={() => pickCust(c)}
+                        className="w-full text-left px-3 py-2 hover:bg-amber-50 text-sm border-b border-gray-100 last:border-0">
+                        <div className="font-medium">{c.bill_to_name}</div>
+                        {c.bill_to_tel && <div className="text-xs text-gray-400">{c.bill_to_tel}</div>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <textarea className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full mb-2" rows={2} placeholder="Address" value={form.bill_to_address} onChange={e => setForm({ ...form, bill_to_address: e.target.value })} />
               <div className="grid grid-cols-2 gap-2">
                 <input className="border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Tel" value={form.bill_to_tel} onChange={e => setForm({ ...form, bill_to_tel: e.target.value })} />
