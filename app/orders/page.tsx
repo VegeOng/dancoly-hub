@@ -56,6 +56,11 @@ export default function Orders() {
   const [custHits, setCustHits] = useState<CustHit[]>([])
   const [showCustDrop, setShowCustDrop] = useState(false)
 
+  // product autocomplete
+  type ProdHit = { description: string; product_code: string; uom: string; unit_price: number }
+  const [prodHits, setProdHits] = useState<ProdHit[]>([])
+  const [prodDropIdx, setProdDropIdx] = useState<number | null>(null)
+
   const [form, setForm] = useState(blankForm())
   const [items, setItems] = useState<FormItem[]>([blankItem()])
 
@@ -111,12 +116,41 @@ export default function Orders() {
     setCustHits([]); setShowCustDrop(false)
   }
 
+  async function searchProd(q: string, idx: number) {
+    if (!q.trim()) { setProdHits([]); setProdDropIdx(null); return }
+    const { data } = await supabase
+      .from('invoice_items')
+      .select('description, product_code, uom, unit_price')
+      .ilike('description', `%${q.trim()}%`)
+      .order('id', { ascending: false })
+      .limit(20)
+    const seen = new Set<string>()
+    const unique = (data || []).filter(r => {
+      if (seen.has(r.description)) return false
+      seen.add(r.description); return true
+    }).slice(0, 6) as ProdHit[]
+    setProdHits(unique)
+    setProdDropIdx(unique.length > 0 ? idx : null)
+  }
+
+  function pickProd(hit: ProdHit, idx: number) {
+    setItems(prev => prev.map((it, i) => i !== idx ? it : {
+      ...it,
+      description: hit.description,
+      product_code: hit.product_code || '',
+      uom: hit.uom || 'UNIT',
+      unit_price: hit.unit_price != null ? String(hit.unit_price) : it.unit_price,
+    }))
+    setProdHits([]); setProdDropIdx(null)
+  }
+
   function resetForm() {
     setForm(blankForm())
     setItems([blankItem()])
     setEditingId(null)
     setEditingNo(null)
     setCustHits([]); setShowCustDrop(false)
+    setProdHits([]); setProdDropIdx(null)
   }
 
   async function saveInvoice() {
@@ -329,7 +363,27 @@ export default function Orders() {
                   <div className="flex gap-2 items-start">
                     <span className="text-xs text-gray-400 pt-2 w-4">{i + 1}.</span>
                     <div className="flex-1 grid gap-2">
-                      <input className="border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white" placeholder="Description *" value={it.description} onChange={e => updateItem(i, 'description', e.target.value)} />
+                      <div className="relative">
+                        <input
+                          className="border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white w-full"
+                          placeholder="Description *"
+                          value={it.description}
+                          onChange={e => { updateItem(i, 'description', e.target.value); searchProd(e.target.value, i) }}
+                          onFocus={() => prodHits.length > 0 && setProdDropIdx(i)}
+                          onBlur={() => setTimeout(() => setProdDropIdx(null), 150)}
+                        />
+                        {prodDropIdx === i && prodHits.length > 0 && (
+                          <div className="absolute z-20 top-full left-0 right-0 bg-white border border-gray-200 rounded-lg shadow-lg mt-0.5 overflow-hidden">
+                            {prodHits.map((p, pi) => (
+                              <button key={pi} type="button" onMouseDown={() => pickProd(p, i)}
+                                className="w-full text-left px-3 py-2 hover:bg-amber-50 text-sm border-b border-gray-100 last:border-0">
+                                <div className="font-medium">{p.description}</div>
+                                <div className="text-xs text-gray-400">{[p.product_code, p.uom, p.unit_price != null ? `RM ${money(p.unit_price)}` : ''].filter(Boolean).join(' · ')}</div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                       <div className="grid grid-cols-2 gap-2">
                         <input className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white" placeholder="Product code" value={it.product_code} onChange={e => updateItem(i, 'product_code', e.target.value)} />
                         <select className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white" value={it.uom} onChange={e => updateItem(i, 'uom', e.target.value)}>
